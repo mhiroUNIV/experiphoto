@@ -471,3 +471,237 @@ dialog hr {
   margin-top: 8px;
   font-size: 14px;
 }
+
+/* ---- タブ（写真・今日の順番） ---- */
+.tabs {
+  position: sticky;
+  top: calc(64px + env(safe-area-inset-top));
+  z-index: 4;
+  display: flex;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+}
+.tab {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  padding: 10px 0;
+  font-size: 15px;
+  color: var(--muted);
+  border-bottom: 3px solid transparent;
+}
+.tab.on {
+  color: var(--ink);
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+
+/* ---- 今日の順番 ---- */
+#view-today {
+  padding: 12px 16px 40px;
+}
+.today-warn {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff4d6;
+  color: #6b4e00;
+}
+@media (prefers-color-scheme: dark) {
+  .today-warn {
+    background: #3a3010;
+    color: #f2d98a;
+  }
+}
+.today-now {
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  margin-bottom: 10px;
+}
+.today-now.doing {
+  border-color: var(--accent);
+  box-shadow: inset 4px 0 0 var(--accent);
+}
+.today-now-title {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 2px 0;
+}
+.today-big {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+  padding: 14px;
+  border-radius: 10px;
+  border: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+.today-big.play {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.today-big.stop {
+  background: var(--warn);
+  color: #fff;
+}
+.today-sum {
+  display: flex;
+  gap: 14px;
+  margin: 4px 2px 8px;
+  color: var(--muted);
+}
+.today-sum b {
+  color: var(--ink);
+}
+.today-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.today-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) auto 44px;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--line);
+  min-height: 52px;
+}
+.today-row:first-child {
+  border-top: 0;
+}
+.today-row.done .today-name,
+.today-row.later .today-name {
+  color: var(--muted);
+}
+.today-row.doing {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.today-time {
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  padding: 8px 2px;
+}
+.today-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 15px;
+}
+.today-tag {
+  font-size: 11px;
+  padding: 0 6px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.today-tag.wait {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.today-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 22px;
+  border: 1px solid var(--line);
+  background: transparent;
+  font-size: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.today-btn.play {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.today-btn.stop {
+  color: var(--warn);
+  border-color: var(--warn);
+}
+.today-btn.done {
+  border: 0;
+  color: var(--ok);
+}
+.today-failed {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--warn);
+}
+
+/* 下から出る窓（■ の選び方・時刻を直す） */
+.sheet {
+  margin: auto auto 0;
+  width: 100%;
+  max-width: 560px;
+  border: 0;
+  border-radius: 16px 16px 0 0;
+  padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+  background: var(--card);
+  color: var(--ink);
+}
+.sheet::backdrop {
+  background: rgba(0, 0, 0, 0.4);
+}
+.sheet h2 {
+  margin: 0 0 4px;
+  font-size: 17px;
+}
+.sheet-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  margin-top: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: transparent;
+  text-align: left;
+  font-size: 16px;
+}
+.sheet-choice.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.sheet-choice.primary .muted {
+  color: inherit;
+  opacity: 0.8;
+}
+.sheet-cancel {
+  width: 100%;
+  margin-top: 10px;
+  padding: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+.sheet-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.sheet-field span {
+  width: 4em;
+}
+.sheet-field input {
+  flex: 1;
+  padding: 8px;
+  font-size: 18px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}

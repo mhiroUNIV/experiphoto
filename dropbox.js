@@ -172,7 +172,10 @@ export function createDropbox({ appKey, redirectUri, storage = localStorage }) {
 
 // お試し（?demo=1）。Dropbox には送らず、この携帯の中だけで動く
 export function createMockDropbox({ storage = localStorage } = {}) {
-  const files = new Map([['/projects.json', JSON.stringify(SAMPLE_PROJECTS)]]);
+  const files = new Map([
+    ['/projects.json', JSON.stringify(SAMPLE_PROJECTS)],
+    ['/今日の順番.json', JSON.stringify(sampleToday())],
+  ]);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   window.__experiphotoUploads = [];
   return {
@@ -222,3 +225,16 @@ const SAMPLE_PROJECTS = {
     { id: '未分類', name: '未分類', color: '#B4B2A9', experiments: [] },
   ],
 };
+
+// お試しの今日の順番（Mac が置くものと同じ形）
+function sampleToday() {
+  const d = new Date();
+  const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const rows = [
+    { title: 'メールを見る', est: 20, start: '08:30', end: '08:52', status: 'done', routine: 'メールを見る' },
+    { title: 'サンプルの準備', est: 30, status: 'todo', linked: true },
+    { title: '電気泳動', est: 60, status: 'todo', linked: true },
+    { title: '結果をまとめる', est: 40, status: 'todo' },
+  ].map((r, i) => ({ i, raw: `- [${r.status === 'done' ? 'x' : ' '}] ${r.title}`, start: null, end: null, endGuess: false, routine: null, linked: false, rest: 0, ...r }));
+  return { v: 1, date, exists: true, rows, results: [], updatedAt: d.toISOString() };
+}

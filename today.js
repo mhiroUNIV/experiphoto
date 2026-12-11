@@ -1,0 +1,358 @@
+// 今日の順番（タスクシュート式）を携帯から回す。Mac の Research Hub が今日の行の一覧を置き、携帯は ▶・■ を押した記録を置く。
+//   Dropbox（App folder）の中：
+//     今日の順番.json        … Research Hub が置く。{ date, rows: [{ i, raw, title, est, start, end, status, linked, rest }], results, updatedAt }
+//     押した記録/<名前>.json  … この携帯が置く。1回押すごとに1つ。{ v, id, date, i, raw, title, action, mode?, at, start?, end?, tappedAt }
+// 記録には携帯で押した時刻を入れるので、Mac に届くのが遅れても（電波が無い、Mac が閉じている）時刻はずれない。
+// Mac が読んで md に書くまでは、押したものをこの携帯の中で一覧に重ねて見せる。
+import { OfflineError, AuthError } from './dropbox.js';
+
+const PLAN = '/今日の順番.json';
+const TAPS = '/押した記録';
+const pad = (n) => String(n).padStart(2, '0');
+const hm = (d = new Date()) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const ymd = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const toMin = (t) => (t ? Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)) : null);
+const spent = (a, b) => (a == null || b == null ? null : (b - a + 1440) % 1440);
+const nowMin = () => toMin(hm());
+// null や false は出さない（el() の子と同じ扱い）
+const fill = (node, ...kids) => node.replaceChildren(...kids.flat().filter((k) => k != null && k !== false));
+const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+const stamp = (d) => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+
+// 記録が指す行を探す（Research Hub の server/daypocket.mjs と同じ決まり）
+export function findRow(rows, ev) {
+  if (ev.raw && rows[ev.i] && rows[ev.i].raw === ev.raw) return rows[ev.i];
+  if (ev.raw) {
+    const same = rows.filter((r) => r.raw === ev.raw);
+    if (same.length === 1) return same[0];
+  }
+  const fits = (r) => (ev.action === 'start' ? r.status === 'todo' || (r.status !== 'later' && r.start === ev.at) : ev.action === 'stop' ? r.status === 'doing' || (r.status === 'done' && r.end === ev.at) : true);
+  const cands = rows.filter((r) => r.title === ev.title && fits(r));
+  if (!cands.length) return null;
+  return cands.sort((a, b) => Math.abs(a.i - ev.i) - Math.abs(b.i - ev.i))[0];
+}
+
+// Mac の一覧に、まだ届いていない押した記録を重ねる
+export function overlay(rows, pending) {
+  let list = rows.map((r) => ({ ...r, waiting: false }));
+  const renumber = () => list.forEach((r, k) => (r.i = k));
+  renumber();
+  for (const ev of pending) {
+    const r = findRow(list, ev);
+    if (!r) continue;
+    if (ev.action === 'start') {
+      if (r.status === 'doing' && r.start === ev.at) continue;
+      for (const o of list) if (o !== r && o.status === 'doing') Object.assign(o, { status: 'done', end: ev.at, waiting: true });
+      Object.assign(r, { status: 'doing', start: ev.at, end: null, waiting: true });
+    } else if (ev.action === 'stop') {
+      if (r.status !== 'doing') continue;
+      Object.assign(r, { status: 'done', end: ev.at, waiting: true });
+      if (ev.mode === 'resume' || ev.mode === 'tomorrow') {
+        const used = spent(toMin(r.start), toMin(ev.at)) || 0;
+        const est = r.est ? Math.max(5, r.est - used) : null;
+        list.splice(r.i + 1, 0, { ...r, raw: null, est, start: null, end: null, status: ev.mode === 'tomorrow' ? 'later' : 'todo', waiting: true });
+        renumber();
+      }
+    } else if (ev.action === 'edit') {
+      if ('start' in ev) r.start = ev.start || null;
+      if ('end' in ev) r.end = ev.end || null;
+      r.status = r.end ? 'done' : r.start ? 'doing' : r.status === 'later' ? 'later' : 'todo';
+      r.waiting = true;
+    }
+  }
+  return list;
+}
+
+export function createToday({ dbx, store, el, toast, $ }) {
+  const S = {
+    snap: store.get('ep.today.snap', null), // 今日の順番.json の中身（電波が無くても見られるように覚えておく）
+    pending: store.get('ep.today.pending', []), // [{ ev, sent }]：Mac にまだ入っていない押した記録
+    failed: store.get('ep.today.failed', []), // Mac で入れられなかった記録 [{ id, title, error }]
+    missing: false,
+    loading: false,
+    lastLoad: 0,
+    sheet: null, // 開いている下の窓：{ kind: 'stop' | 'time', row }
+  };
+  const save = () => {
+    store.set('ep.today.snap', S.snap);
+    store.set('ep.today.pending', S.pending);
+    store.set('ep.today.failed', S.failed);
+  };
+
+  // Mac の一覧を読み直す。Mac が入れた記録は、待ちから外す（入れられなかったものは知らせる）
+  async function load(manual = false) {
+    if (!dbx.connected() || S.loading) return;
+    S.loading = true;
+    S.lastLoad = Date.now();
+    try {
+      const text = await dbx.download(PLAN);
+      if (text == null) S.missing = true;
+      else {
+        S.snap = JSON.parse(text);
+        S.missing = false;
+        const results = new Map((S.snap.results || []).map((x) => [x.id, x]));
+        const done = S.pending.filter((p) => p.sent && results.has(p.ev.id));
+        for (const p of done) {
+          const r = results.get(p.ev.id);
+          if (!r.ok) S.failed.unshift({ id: p.ev.id, title: p.ev.title, error: r.error });
+        }
+        if (done.some((p) => !results.get(p.ev.id).ok)) toast('Mac で入れられなかったものがあります', true);
+        S.pending = S.pending.filter((p) => !done.includes(p));
+        S.failed = S.failed.slice(0, 10);
+      }
+      save();
+      render();
+      if (manual) toast(S.missing ? '今日の順番は、まだ Mac から届いていません' : '今日の順番を読み直しました');
+    } catch (e) {
+      if (e instanceof AuthError) throw e;
+      if (manual) toast(e.message, true);
+    } finally {
+      S.loading = false;
+    }
+  }
+
+  // 押した記録を Dropbox へ。電波が無ければ携帯の中に残し、あとで送る
+  let retryTimer = null;
+  let flushing = false;
+  async function flush() {
+    if (!dbx.connected() || flushing) return;
+    flushing = true;
+    clearTimeout(retryTimer);
+    try {
+      for (const p of S.pending) {
+        if (p.sent) continue;
+        const blob = new Blob([JSON.stringify(p.ev)], { type: 'application/json' });
+        await dbx.upload(`${TAPS}/${stamp(new Date(p.ev.tappedAt))}-${p.ev.id.slice(0, 8)}.json`, blob);
+        p.sent = true;
+        save();
+      }
+    } catch (e) {
+      if (e instanceof OfflineError) retryTimer = setTimeout(flush, 30_000);
+      else if (!(e instanceof AuthError)) toast(e.message, true);
+    } finally {
+      flushing = false;
+      render();
+    }
+  }
+
+  function tap(action, row, extra = {}) {
+    const now = new Date();
+    const ev = { v: 1, id: newId(), date: S.snap.date, i: row.i, raw: row.raw || null, title: row.title, action, at: hm(now), tappedAt: now.toISOString(), ...extra };
+    S.pending.push({ ev, sent: false });
+    save();
+    render();
+    flush();
+  }
+
+  // ---- 画面 ----
+  const rowsNow = () => (S.snap?.rows ? overlay(S.snap.rows, S.pending.map((p) => p.ev)) : []);
+  const isOld = () => S.snap && S.snap.date !== ymd();
+
+  function render() {
+    const box = $('today');
+    if (!box) return;
+    if (!S.snap) {
+      fill(box,
+        el('p', { class: 'muted small' }, S.missing ? '今日の順番が、まだ Mac から届いていません。Mac で Research Hub を開くと届きます（届いたら ↻ を押す）。' : '今日の順番を読んでいます…'),
+      );
+      return;
+    }
+    const rows = rowsNow();
+    const doing = rows.find((r) => r.status === 'doing');
+    const next = rows.find((r) => r.status === 'todo');
+    const left = rows.filter((r) => r.status === 'todo' || r.status === 'doing');
+    const remain = left.reduce((a, r) => a + (r.status === 'doing' ? Math.max(0, (r.est || 0) - (spent(toMin(r.start), nowMin()) || 0)) : r.est || 0), 0);
+    const endAt = left.length ? hmOf(nowMin() + remain) : null;
+    const done = rows.filter((r) => r.status === 'done').reduce((a, r) => a + (spent(toMin(r.start), toMin(r.end)) || 0), 0);
+    const waiting = S.pending.length;
+    const updated = S.snap.updatedAt ? new Date(S.snap.updatedAt) : null;
+
+    fill(box,
+      isOld() ? el('p', { class: 'today-warn small' }, `これは ${S.snap.date} の順番です。Mac で今日の順番を作ると、ここに出ます。`) : null,
+      !S.snap.exists ? el('p', { class: 'muted small' }, 'この日の順番は、まだ Mac で作られていません。') : null,
+      // いま動いている行（無ければ次の行）
+      doing
+        ? el(
+            'div',
+            { class: 'today-now doing' },
+            el('div', { class: 'small muted' }, 'いま'),
+            el('div', { class: 'today-now-title' }, doing.title),
+            el('div', { class: 'small' }, `▶ ${doing.start} から ${spent(toMin(doing.start), nowMin())}分${doing.est ? `／見積 ${doing.est}分` : ''}`),
+            el('button', { class: 'today-big stop', onclick: () => openStop(doing) }, '■ 終える'),
+          )
+        : next
+          ? el(
+              'div',
+              { class: 'today-now' },
+              el('div', { class: 'small muted' }, '次'),
+              el('div', { class: 'today-now-title' }, next.title),
+              el('div', { class: 'small muted' }, next.est ? `見積 ${next.est}分` : ''),
+              el('button', { class: 'today-big play', onclick: () => tap('start', next) }, '▶ 始める'),
+            )
+          : S.snap.exists
+            ? el('div', { class: 'today-now' }, el('div', { class: 'small muted' }, '今日の分は終わりました'))
+            : null,
+      el(
+        'div',
+        { class: 'today-sum small' },
+        el('span', {}, '終了予定 ', el('b', {}, endAt || '—')),
+        el('span', {}, `残り ${label(remain)}`),
+        el('span', {}, `実績 ${label(done)}`),
+      ),
+      el(
+        'ul',
+        { class: 'today-rows' },
+        ...rows.map((r) =>
+          el(
+            'li',
+            { class: `today-row ${r.status}${r.waiting ? ' waiting' : ''}` },
+            el(
+              'button',
+              { class: 'today-time', onclick: () => openTime(r), title: '時刻を直す' },
+              r.start ? `${r.start}–${r.endGuess ? '≈' : ''}${r.end || ''}` : '＋時刻',
+            ),
+            el(
+              'div',
+              { class: 'today-name' },
+              el('span', {}, r.title),
+              r.routine ? el('span', { class: 'today-tag' }, 'ルーチン') : null,
+              r.status === 'later' ? el('span', { class: 'today-tag' }, '明日へ') : null,
+              r.waiting ? el('span', { class: 'today-tag wait' }, '⇡ Mac へ') : null,
+            ),
+            el('span', { class: 'today-est small muted' }, r.status === 'done' && r.start && r.end ? `${spent(toMin(r.start), toMin(r.end))}分` : r.est ? `${r.est}分` : ''),
+            r.status === 'doing'
+              ? el('button', { class: 'today-btn stop', onclick: () => openStop(r), 'aria-label': '終える' }, '■')
+              : r.status === 'todo'
+                ? el('button', { class: 'today-btn play', onclick: () => tap('start', r), 'aria-label': '始める' }, '▶')
+                : r.status === 'done'
+                  ? el('span', { class: 'today-btn done' }, '✓')
+                  : el('span', { class: 'today-btn' }),
+          ),
+        ),
+      ),
+      rows.length === 0 && S.snap.exists ? el('p', { class: 'muted small' }, 'まだ何もありません。行は Mac で足します。') : null,
+      S.failed.length
+        ? el(
+            'div',
+            { class: 'today-failed small' },
+            el('div', {}, '⚠ Mac で入れられなかったもの'),
+            ...S.failed.map((f) => el('div', { class: 'muted' }, `「${f.title || '？'}」：${f.error}`)),
+            el(
+              'button',
+              {
+                class: 'small',
+                onclick: () => {
+                  S.failed = [];
+                  save();
+                  render();
+                },
+              },
+              '消す',
+            ),
+          )
+        : null,
+      el(
+        'p',
+        { class: 'muted small' },
+        waiting ? `Mac に届くのを待っているもの ${waiting} 件（${S.pending.filter((p) => !p.sent).length ? '送っています' : '届いたら Mac が入れます'}）。` : '',
+        updated ? ` Mac が最後に書いた時刻 ${updated.getMonth() + 1}/${updated.getDate()} ${hm(updated)}。` : '',
+        ' 行を足す・並べ替えるのは Mac で。',
+      ),
+    );
+    renderSheet();
+  }
+
+  const hmOf = (m) => `${pad(Math.floor((m % 1440) / 60))}:${pad(m % 60)}`;
+  const label = (m) => (m >= 60 ? `${Math.floor(m / 60)}時間${m % 60 ? `${m % 60}分` : ''}` : `${m || 0}分`);
+
+  // ---- 下の窓：■ の選び方、時刻を直す ----
+  function openStop(row) {
+    S.sheet = { kind: 'stop', row };
+    renderSheet();
+  }
+  function openTime(row) {
+    S.sheet = { kind: 'time', row };
+    renderSheet();
+  }
+  function closeSheet() {
+    S.sheet = null;
+    renderSheet();
+  }
+
+  function renderSheet() {
+    const dlg = $('today-sheet');
+    if (!dlg) return;
+    if (!S.sheet) {
+      if (dlg.open) dlg.close();
+      return;
+    }
+    const { kind, row } = S.sheet;
+    const body = $('today-sheet-body');
+    if (kind === 'stop') {
+      const choice = (mode, text, sub, primary) =>
+        el(
+          'button',
+          {
+            class: `sheet-choice${primary ? ' primary' : ''}`,
+            onclick: () => {
+              closeSheet();
+              tap('stop', row, { mode });
+            },
+          },
+          el('span', {}, text),
+          sub ? el('span', { class: 'small muted' }, sub) : null,
+        );
+      const preferToday = row.linked && row.rest > 0;
+      fill(body,
+        el('h2', {}, `■ ${row.title}`),
+        el('p', { class: 'small muted' }, `▶ ${row.start} から ${spent(toMin(row.start), nowMin())}分。終えた時刻は今（${hm()}）で入れます。違えば、あとで時刻を押して直せます。`),
+        row.linked ? choice('done', '終わり（タスクも完了）', null, !preferToday) : choice('done', '終わり', null, true),
+        row.linked ? choice('today', 'この行だけ終わり', 'タスクは進行中のまま', preferToday) : null,
+        choice('resume', '中断（続きを下に）', '続きの行をすぐ下に足す'),
+        choice('tomorrow', '中断（続きは明日）', '続きの行を明日に回す'),
+        preferToday ? el('p', { class: 'small muted' }, `同じタスクの行がまだ ${row.rest} つあります。`) : null,
+        el('button', { class: 'sheet-cancel', onclick: closeSheet }, 'やめる'),
+      );
+    } else {
+      const start = el('input', { type: 'time', value: row.start || '' });
+      const end = el('input', { type: 'time', value: row.end || '' });
+      const nowBtn = (input) => el('button', { type: 'button', class: 'small', onclick: () => (input.value = hm()) }, '今');
+      fill(body,
+        el('h2', {}, row.title),
+        el('p', { class: 'small muted' }, '▶ ■ を押せなかったときに、始めた・終えた時刻を入れます。始めただけ入れると途中、両方入れると終わりになります。'),
+        el('label', { class: 'sheet-field' }, el('span', {}, '始めた'), start, nowBtn(start)),
+        el('label', { class: 'sheet-field' }, el('span', {}, '終えた'), end, nowBtn(end)),
+        el(
+          'button',
+          {
+            class: 'sheet-choice primary',
+            onclick: () => {
+              if (end.value && !start.value) return toast('始めた時刻も入れてください', true);
+              closeSheet();
+              tap('edit', row, { start: start.value || null, end: end.value || null });
+            },
+          },
+          '入れる',
+        ),
+        el('button', { class: 'sheet-cancel', onclick: closeSheet }, 'やめる'),
+      );
+    }
+    if (!dlg.open) dlg.showModal();
+  }
+
+  // 開いている間は、待ちがあれば早めに、無ければゆっくり読み直す。動いている行の経過時間も進める
+  setInterval(() => {
+    if (document.visibilityState !== 'visible' || !dbx.connected()) return;
+    const due = S.pending.length ? 15_000 : 60_000;
+    if (Date.now() - S.lastLoad > due) load();
+    else if (!S.sheet) render();
+  }, 15_000);
+
+  return {
+    load,
+    flush,
+    render,
+    hasPending: () => S.pending.length > 0,
+    onSheetClosed: () => (S.sheet = null),
+  };
+}

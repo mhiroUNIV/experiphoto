@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#0F6E56" />
-    <title>ExperiPhoto</title>
+    <title>Lab Pocket</title>
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" href="icons/icon-192.png" />
     <link rel="apple-touch-icon" href="icons/icon-192.png" />
@@ -13,20 +13,30 @@
   </head>
   <body>
     <header class="bar">
-      <h1>ExperiPhoto</h1>
+      <h1>Lab Pocket</h1>
       <span id="demo-badge" class="badge" hidden>お試し</span>
       <span class="spacer"></span>
-      <button id="btn-refresh" class="icon" title="プロジェクトの一覧を読み直す" aria-label="読み直す">↻</button>
+      <button id="btn-refresh" class="icon" title="Mac からの一覧を読み直す" aria-label="読み直す">↻</button>
       <button id="btn-settings" class="icon" title="設定" aria-label="設定">⚙</button>
     </header>
+
+    <nav id="tabs" class="tabs" hidden>
+      <button id="tab-photo" class="tab">📷 写真</button>
+      <button id="tab-today" class="tab">⏱ 今日の順番</button>
+    </nav>
 
     <main>
       <!-- つなぐ前 -->
       <section id="view-connect" hidden>
-        <p class="lead">実験中に撮った写真を、Dropbox を通して Mac の Research Hub に送ります。</p>
+        <p class="lead">実験中に撮った写真を Mac の Research Hub に送り、今日の順番（タスクシュート）の ▶・■ を携帯から押します。どちらも Dropbox を通します。</p>
         <p class="muted small">Dropbox には、このアプリ専用のフォルダー（アプリ/ExperiPhoto…）だけを使う許可を出します。ほかのファイルは読み書きしません。</p>
         <button id="btn-connect" class="primary big">Dropbox につなぐ</button>
         <p id="connect-note" class="muted small"></p>
+      </section>
+
+      <!-- 今日の順番（▶・■） -->
+      <section id="view-today" hidden>
+        <div id="today"></div>
       </section>
 
       <!-- 撮る -->
@@ -120,6 +130,11 @@
         <button id="rv-send" type="button" class="primary">送る</button>
       </div>
       <button id="rv-rest" type="button" class="review-rest"></button>
+    </dialog>
+
+    <!-- 今日の順番：■ の選び方・時刻を直す -->
+    <dialog id="today-sheet" class="sheet">
+      <div id="today-sheet-body"></div>
     </dialog>
 
     <div id="toast" class="toast" hidden></div>

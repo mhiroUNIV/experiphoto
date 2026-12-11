@@ -1,7 +1,10 @@
-# ExperiPhoto
+# Lab Pocket（もとの名前は ExperiPhoto）
 
 実験中に携帯で撮った写真を、プロジェクトを選んで Dropbox の「受け箱」へ送る Web アプリ（PWA）。
 Mac の Research Hub がその受け箱を読み、実験ノート（Obsidian の md）に貼る。
+もう1つのタブで、Research Hub の「今日の順番」（タスクシュート式）の ▶・■ を押す。
+
+> 0.3.0 で画面の名前を Lab Pocket にした。リポジトリ名・URL・Dropbox のアプリ名（ExperiPhoto…）はそのまま。
 
 ```
 携帯（ExperiPhoto）── 撮る → Dropbox: アプリ/ExperiPhoto…/受け箱/<プロジェクト>/ ── Research Hub（Mac）で選んで貼る
@@ -70,3 +73,16 @@ python3 -m http.server 8790 --bind 127.0.0.1
 | `/受け箱/<プロジェクトの id>/<YYYYMMDD-HHmmss>[ メモ].<拡張子>` | 携帯 | 写真。名前が重なると Dropbox が ` (1)` を足す |
 | `/受け箱/<プロジェクトの id>/<写真の名前>.json` | 携帯 | `{ v: 1, project, experiment: { title, path }, memo, takenAt, name }`（実験ノートを選んだときだけ） |
 | `/使わない/<プロジェクトの id>/…` | Research Hub | 「使わない」にした写真（消さずに移す） |
+
+## 今日の順番（▶・■）
+
+```
+携帯（Lab Pocket）← 今日の順番.json（今日の行の一覧と、押した記録を入れた結果）←── Research Hub が置く
+                  ── 押した記録/<時刻>-<id>.json（1回押すごとに1つ）──→ Research Hub が読んで md に書き、消す
+```
+
+- 「次」の行を ▶ で始め、動いている行を ■ で終える。■ では「終わり」「この行だけ終わり」「中断（続きを下に／明日）」を選ぶ。
+- 行の左の時刻（まだなら「＋時刻」）を押すと、始めた・終えた時刻を後から入れられる（▶ ■ を押せなかったとき）。
+- 記録には携帯で押した時刻を入れる。電波が無いときは携帯の中に溜めて、つながったら送る。Mac に入るまでは「⇡ Mac へ」の札で、押したものを一覧に重ねて見せる。
+- 行を足す・並べ替えるのは Mac で。Mac で入れられなかった記録（行を消した、など）は、一覧の下に理由を出す。
+- 使う許可は写真と同じ（`files.content.write`・`files.content.read`）。

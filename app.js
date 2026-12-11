@@ -1,5 +1,6 @@
-// ExperiPhoto：実験中に撮った写真を、プロジェクトを選んで Dropbox の受け箱へ送る。
-// Mac の Research Hub がその受け箱を読み、実験ノートに貼る。
+// Lab Pocket（もとの名前は ExperiPhoto。リポジトリ・URL・Dropbox のアプリ名はそのまま）：
+// 実験中に撮った写真を、プロジェクトを選んで Dropbox の受け箱へ送る。Mac の Research Hub がその受け箱を読み、実験ノートに貼る。
+// もう1つのタブで、今日の順番（タスクシュート式）の ▶・■ を押す（today.js）。
 //   Dropbox（App folder）の中：
 //     projects.json                     … Research Hub が置く、プロジェクトと最近の実験ノートの一覧
 //     受け箱/<プロジェクト>/<撮った時刻> <メモ>.jpg  … この携帯が送る写真
@@ -9,8 +10,9 @@ import { createDropbox, createMockDropbox, OfflineError, AuthError } from './dro
 import * as queue from './queue.js';
 import { exifDate } from './exif.js';
 import { review } from './review.js';
+import { createToday } from './today.js';
 
-const VERSION = '0.2.3';
+const VERSION = '0.3.0';
 const INBOX = '/受け箱';
 const UNSORTED = { id: '未分類', name: '未分類', color: '#8a8a85', experiments: [] };
 const SHRINK_TO = 2048;
@@ -58,6 +60,7 @@ const S = {
   log: store.get('ep.app.log', []),
   shrink: store.get('ep.app.shrink', false),
   review: store.get('ep.app.review', true), // 撮ったあとに確かめる（切り取り・回転・撮り直し）
+  tab: store.get('ep.app.tab', 'photo'), // photo（写真）か today（今日の順番）
   sending: false,
   authLost: null,
   lastListLoad: 0,
@@ -340,6 +343,19 @@ async function loadProjects(manual = false) {
   }
 }
 
+// ---- 今日の順番（today.js） ----
+const today = createToday({ dbx, store, el: (...a) => el(...a), toast: (...a) => toast(...a), $ });
+async function loadToday(manual = false) {
+  try {
+    await today.load(manual);
+  } catch (e) {
+    if (e instanceof AuthError) {
+      S.authLost = e.message;
+      render();
+    }
+  }
+}
+
 // ---- 画面 ----
 function el(tag, props = {}, ...kids) {
   const n = document.createElement(tag);
@@ -356,10 +372,15 @@ function el(tag, props = {}, ...kids) {
 function render() {
   const connected = dbx.connected() && !S.authLost;
   $('view-connect').hidden = connected;
-  $('view-main').hidden = !connected;
+  $('tabs').hidden = !connected;
+  $('view-main').hidden = !connected || S.tab !== 'photo';
+  $('view-today').hidden = !connected || S.tab !== 'today';
+  $('tab-photo').classList.toggle('on', S.tab === 'photo');
+  $('tab-today').classList.toggle('on', S.tab === 'today');
   $('btn-refresh').hidden = !connected;
   $('demo-badge').hidden = !dbx.demo;
   if (!connected) return renderConnect();
+  if (S.tab === 'today') return today.render();
   renderProjects();
   renderExperiment();
   renderMemo();
@@ -511,7 +532,20 @@ function wire() {
       toast(e.message, true);
     }
   });
-  $('btn-refresh').addEventListener('click', () => (loadProjects(true), processQueue()));
+  $('btn-refresh').addEventListener('click', () => {
+    if (S.tab === 'today') return loadToday(true), today.flush();
+    loadProjects(true);
+    processQueue();
+  });
+  for (const tab of ['photo', 'today']) {
+    $(`tab-${tab}`).addEventListener('click', () => {
+      S.tab = tab;
+      store.set('ep.app.tab', tab);
+      render();
+      if (tab === 'today') loadToday();
+    });
+  }
+  $('today-sheet').addEventListener('close', () => today.onSheetClosed());
   $('experiment').addEventListener('change', (e) => {
     S.expByProject[currentProject().id] = e.target.value || null;
     store.set('ep.app.exp', S.expByProject);
@@ -551,7 +585,7 @@ function wire() {
   $('btn-settings').addEventListener('click', async () => {
     $('opt-shrink').checked = S.shrink;
     $('opt-review').checked = S.review;
-    $('version').textContent = `ExperiPhoto ${VERSION}${dbx.demo ? '（お試し：Dropbox には送りません。?demo=0 で終わる）' : ''}`;
+    $('version').textContent = `Lab Pocket ${VERSION}${dbx.demo ? '（お試し：Dropbox には送りません。?demo=0 で終わる）' : ''}`;
     $('btn-disconnect').hidden = !dbx.connected();
     $('account').textContent = dbx.connected() ? 'Dropbox：確かめています…' : 'Dropbox：つながっていません';
     dlg.showModal();
@@ -582,12 +616,14 @@ function wire() {
     render();
   });
 
-  window.addEventListener('online', () => processQueue());
+  window.addEventListener('online', () => (processQueue(), today.flush()));
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
     newDay();
     render();
     processQueue();
+    today.flush();
+    if (S.tab === 'today') loadToday();
     if (Date.now() - S.lastListLoad > 60_000) loadProjects();
   });
 }
@@ -618,6 +654,8 @@ async function init() {
   if (dbx.connected()) {
     loadProjects();
     processQueue();
+    loadToday();
+    today.flush();
   }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 }

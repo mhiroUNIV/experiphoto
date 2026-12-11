@@ -1,7 +1,7 @@
 {
-  "name": "ExperiPhoto",
-  "short_name": "ExperiPhoto",
-  "description": "実験中の写真を、プロジェクトを選んで Dropbox の受け箱へ送る",
+  "name": "Lab Pocket",
+  "short_name": "Lab Pocket",
+  "description": "実験中の写真を Dropbox の受け箱へ送り、今日の順番（タスクシュート）の ▶・■ を押す",
   "lang": "ja",
   "start_url": "./",
   "scope": "./",
