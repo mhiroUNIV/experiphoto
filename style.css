@@ -705,3 +705,10 @@ dialog hr {
   border-radius: 8px;
   background: var(--bg);
 }
+.today-row.cancelled .today-name {
+  color: var(--muted);
+}
+.today-row.cancelled .today-name > span:first-child,
+.today-row.done .today-name > span:first-child {
+  text-decoration: line-through;
+}

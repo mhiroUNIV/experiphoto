@@ -217,6 +217,7 @@ export function createToday({ dbx, store, el, toast, $ }) {
               el('span', {}, r.title),
               r.routine ? el('span', { class: 'today-tag' }, 'ルーチン') : null,
               r.status === 'later' ? el('span', { class: 'today-tag' }, '明日へ') : null,
+              r.status === 'cancelled' ? el('span', { class: 'today-tag' }, 'キャンセル') : null,
               r.waiting ? el('span', { class: 'today-tag wait' }, '⇡ Mac へ') : null,
             ),
             el('span', { class: 'today-est small muted' }, r.status === 'done' && r.start && r.end ? `${spent(toMin(r.start), toMin(r.end))}分` : r.est ? `${r.est}分` : ''),
@@ -226,7 +227,9 @@ export function createToday({ dbx, store, el, toast, $ }) {
                 ? el('button', { class: 'today-btn play', onclick: () => tap('start', r), 'aria-label': '始める' }, '▶')
                 : r.status === 'done'
                   ? el('span', { class: 'today-btn done' }, '✓')
-                  : el('span', { class: 'today-btn' }),
+                  : r.status === 'cancelled'
+                    ? el('span', { class: 'today-btn done', title: '元のタスクをキャンセル・削除しました' }, '✕')
+                    : el('span', { class: 'today-btn' }),
           ),
         ),
       ),

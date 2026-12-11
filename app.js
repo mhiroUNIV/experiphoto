@@ -12,7 +12,7 @@ import { exifDate } from './exif.js';
 import { review } from './review.js';
 import { createToday } from './today.js';
 
-const VERSION = '0.3.1';
+const VERSION = '0.3.2';
 const INBOX = '/受け箱';
 const UNSORTED = { id: '未分類', name: '未分類', color: '#8a8a85', experiments: [] };
 const SHRINK_TO = 2048;
