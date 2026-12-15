@@ -2,6 +2,8 @@
 //   Dropbox（App folder）の中：
 //     今日の順番.json        … Research Hub が置く。{ date, rows: [{ i, raw, title, est, start, end, status, linked, rest }], results, updatedAt }
 //     押した記録/<名前>.json  … この携帯が置く。1回押すごとに1つ。{ v, id, date, i, raw, title, action, mode?, at, start?, end?, tappedAt }
+//       action：start（▶）・stop（■）・edit（時刻を直す）・interrupt（⚡ 割り込み・☕ 休憩。kind・title・est。i・raw は無し）
+//       ⏸ 一時停止は stop の mode: resume（続きの行をすぐ下に）
 // 記録には携帯で押した時刻を入れるので、Mac に届くのが遅れても（電波が無い、Mac が閉じている）時刻はずれない。
 // Mac が読んで md に書くまでは、押したものをこの携帯の中で一覧に重ねて見せる。
 import { OfflineError, AuthError } from './dropbox.js';
@@ -33,11 +35,32 @@ export function findRow(rows, ev) {
 }
 
 // Mac の一覧に、まだ届いていない押した記録を重ねる
+export const BREAK_EST = 15;
 export function overlay(rows, pending) {
   let list = rows.map((r) => ({ ...r, waiting: false }));
   const renumber = () => list.forEach((r, k) => (r.i = k));
   renumber();
   for (const ev of pending) {
+    // 割り込み・休憩：動いている行を閉じて続きを残し（休憩の続きは作らない）、新しい行を ▶（Research Hub の dayplan.mjs の interrupt と同じ）
+    if (ev.action === 'interrupt') {
+      const kind = ev.kind === 'break' ? 'break' : 'interrupt';
+      const title = ev.title || (kind === 'break' ? '休憩' : '');
+      if (list.some((o) => o.kind === kind && o.title === title && o.start === ev.at)) continue;
+      const fresh = { i: 0, raw: null, title, est: ev.est === undefined ? (kind === 'break' ? BREAK_EST : null) : ev.est || null, start: ev.at, end: null, status: 'doing', kind, routine: null, linked: false, rest: 0, waiting: true };
+      const doing = list.find((o) => o.status === 'doing');
+      if (doing) {
+        const used = spent(toMin(doing.start), toMin(ev.at)) || 0;
+        Object.assign(doing, { status: 'done', end: ev.at, waiting: true });
+        const add = [fresh];
+        if (doing.kind !== 'break') add.push({ ...doing, raw: null, est: doing.est ? Math.max(5, doing.est - used) : null, start: null, end: null, status: 'todo', waiting: true });
+        list.splice(doing.i + 1, 0, ...add);
+      } else {
+        const k = list.findIndex((o) => o.status === 'todo');
+        list.splice(k < 0 ? list.length : k, 0, fresh);
+      }
+      renumber();
+      continue;
+    }
     const r = findRow(list, ev);
     if (!r) continue;
     if (ev.action === 'start') {
@@ -71,7 +94,7 @@ export function createToday({ dbx, store, el, toast, $ }) {
     missing: false,
     loading: false,
     lastLoad: 0,
-    sheet: null, // 開いている下の窓：{ kind: 'stop' | 'time', row }
+    sheet: null, // 開いている下の窓：{ kind: 'stop' | 'time' | 'interrupt', row }
   };
   const save = () => {
     store.set('ep.today.snap', S.snap);
@@ -144,6 +167,17 @@ export function createToday({ dbx, store, el, toast, $ }) {
     flush();
   }
 
+  // 割り込み・休憩。どの行かは指さない（Mac が、その時に動いている行を止める）
+  function tapInterrupt(kind, title = null, est) {
+    const now = new Date();
+    const ev = { v: 1, id: newId(), date: S.snap.date, action: 'interrupt', kind, title: title || (kind === 'break' ? '休憩' : ''), at: hm(now), tappedAt: now.toISOString() };
+    if (est !== undefined) ev.est = est;
+    S.pending.push({ ev, sent: false });
+    save();
+    render();
+    flush();
+  }
+
   // ---- 画面 ----
   const rowsNow = () => (S.snap?.rows ? overlay(S.snap.rows, S.pending.map((p) => p.ev)) : []);
   const isOld = () => S.snap && S.snap.date !== ymd();
@@ -166,6 +200,17 @@ export function createToday({ dbx, store, el, toast, $ }) {
     const done = rows.filter((r) => r.status === 'done').reduce((a, r) => a + (spent(toMin(r.start), toMin(r.end)) || 0), 0);
     const waiting = S.pending.length;
     const updated = S.snap.updatedAt ? new Date(S.snap.updatedAt) : null;
+    const kindMark = (r) => (r.kind === 'break' ? '☕ ' : r.kind === 'interrupt' ? '⚡ ' : '');
+    // ⏸ 一時停止・⚡ 割り込み・☕ 休憩（昨日の一覧のままのときは出さない）
+    const quick = isOld()
+      ? null
+      : el(
+          'div',
+          { class: 'today-quick' },
+          doing && doing.kind !== 'break' ? el('button', { class: 'today-quick-btn', onclick: () => tap('stop', doing, { mode: 'resume' }) }, '⏸ 一時停止') : null,
+          el('button', { class: 'today-quick-btn', onclick: () => openInterrupt() }, '⚡ 割り込み'),
+          doing?.kind !== 'break' ? el('button', { class: 'today-quick-btn', onclick: () => tapInterrupt('break') }, '☕ 休憩') : null,
+        );
 
     fill(box,
       isOld() ? el('p', { class: 'today-warn small' }, `これは ${S.snap.date} の順番です。Mac で今日の順番を作ると、ここに出ます。`) : null,
@@ -176,7 +221,7 @@ export function createToday({ dbx, store, el, toast, $ }) {
             'div',
             { class: 'today-now doing' },
             el('div', { class: 'small muted' }, 'いま'),
-            el('div', { class: 'today-now-title' }, doing.title),
+            el('div', { class: 'today-now-title' }, kindMark(doing) + doing.title),
             el('div', { class: 'small' }, `▶ ${doing.start} から ${spent(toMin(doing.start), nowMin())}分${doing.est ? `／見積 ${doing.est}分` : ''}`),
             el('button', { class: 'today-big stop', onclick: () => openStop(doing) }, '■ 終える'),
           )
@@ -192,6 +237,7 @@ export function createToday({ dbx, store, el, toast, $ }) {
           : S.snap.exists
             ? el('div', { class: 'today-now' }, el('div', { class: 'small muted' }, '今日の分は終わりました'))
             : null,
+      quick,
       el(
         'div',
         { class: 'today-sum small' },
@@ -214,7 +260,7 @@ export function createToday({ dbx, store, el, toast, $ }) {
             el(
               'div',
               { class: 'today-name' },
-              el('span', {}, r.title),
+              el('span', {}, kindMark(r) + r.title),
               r.routine ? el('span', { class: 'today-tag' }, 'ルーチン') : null,
               r.status === 'later' ? el('span', { class: 'today-tag' }, '明日へ') : null,
               r.status === 'cancelled' ? el('span', { class: 'today-tag' }, 'キャンセル') : null,
@@ -277,6 +323,10 @@ export function createToday({ dbx, store, el, toast, $ }) {
     S.sheet = { kind: 'time', row };
     renderSheet();
   }
+  function openInterrupt() {
+    S.sheet = { kind: 'interrupt', row: null };
+    renderSheet();
+  }
   function closeSheet() {
     S.sheet = null;
     renderSheet();
@@ -316,6 +366,28 @@ export function createToday({ dbx, store, el, toast, $ }) {
         preferToday ? el('p', { class: 'small muted' }, `同じタスクの行がまだ ${row.rest} つあります。`) : null,
         el('button', { class: 'sheet-cancel', onclick: closeSheet }, 'やめる'),
       );
+    } else if (kind === 'interrupt') {
+      const title = el('input', { type: 'text', placeholder: '電話・来客・急ぎのメールなど', enterkeyhint: 'go' });
+      const est = el('input', { type: 'number', min: '1', inputmode: 'numeric', placeholder: '分' });
+      const go = () => {
+        const t = title.value.trim();
+        if (!t) return toast('割り込みの内容を入れてください', true);
+        closeSheet();
+        tapInterrupt('interrupt', t, Number(est.value) || null);
+      };
+      title.addEventListener('keydown', (e) => e.key === 'Enter' && go());
+      const doingNow = rowsNow().find((r) => r.status === 'doing');
+      fill(body,
+        el('h2', {}, '⚡ 割り込み'),
+        el('p', { class: 'small muted' }, doingNow ? `「${doingNow.title}」を今（${hm()}）止めて続きを残し、割り込みをすぐ始めます。` : `割り込みを今（${hm()}）から始めます。`),
+        el('label', { class: 'sheet-field' }, el('span', {}, '内容'), title),
+        el('label', { class: 'sheet-field' }, el('span', {}, '見積'), est),
+        el('button', { class: 'sheet-choice primary', onclick: go }, '始める'),
+        el('button', { class: 'sheet-cancel', onclick: closeSheet }, 'やめる'),
+      );
+      if (!dlg.open) dlg.showModal();
+      setTimeout(() => title.focus(), 50);
+      return;
     } else {
       const start = el('input', { type: 'time', value: row.start || '' });
       const end = el('input', { type: 'time', value: row.end || '' });

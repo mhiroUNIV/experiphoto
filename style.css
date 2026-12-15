@@ -712,3 +712,18 @@ dialog hr {
 .today-row.done .today-name > span:first-child {
   text-decoration: line-through;
 }
+/* ⏸ 一時停止・⚡ 割り込み・☕ 休憩 */
+.today-quick {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+.today-quick-btn {
+  flex: 1;
+  padding: 10px 6px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  font-size: 15px;
+}
