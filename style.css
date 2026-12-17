@@ -727,3 +727,38 @@ dialog hr {
   color: var(--ink);
   font-size: 15px;
 }
+/* 行のメモ・今日の振り返り */
+.today-name {
+  cursor: pointer;
+}
+.today-memo {
+  margin-top: 2px;
+  white-space: normal;
+}
+.today-reflect {
+  margin: 12px 0;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.today-reflect-head {
+  font-weight: 600;
+}
+.today-reflect-text {
+  white-space: pre-wrap;
+}
+#today-sheet-body textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 16px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg, transparent);
+  color: inherit;
+}

@@ -3,7 +3,8 @@
 //     今日の順番.json        … Research Hub が置く。{ date, rows: [{ i, raw, title, est, start, end, status, linked, rest }], results, updatedAt }
 //     押した記録/<名前>.json  … この携帯が置く。1回押すごとに1つ。{ v, id, date, i, raw, title, action, mode?, at, start?, end?, tappedAt }
 //       action：start（▶）・stop（■）・edit（時刻を直す）・interrupt（⚡ 割り込み・☕ 休憩。kind・title・est。i・raw は無し）
-//       ⏸ 一時停止は stop の mode: resume（続きの行をすぐ下に）
+//       reflect（一日の振り返り。text。Mac が md の「## 振り返り」に「時刻 📱 文」で足す）・memo（行のメモ。memo、空で消す）
+//       ⏸ 一時停止は stop の mode: resume（続きの行をすぐ下に）。動いている行があるときの ▶ は、一時停止なら start に pause: true
 // 記録には携帯で押した時刻を入れるので、Mac に届くのが遅れても（電波が無い、Mac が閉じている）時刻はずれない。
 // Mac が読んで md に書くまでは、押したものをこの携帯の中で一覧に重ねて見せる。
 import { OfflineError, AuthError } from './dropbox.js';
@@ -41,6 +42,7 @@ export function overlay(rows, pending) {
   const renumber = () => list.forEach((r, k) => (r.i = k));
   renumber();
   for (const ev of pending) {
+    if (ev.action === 'reflect') continue; // 振り返りは行ではない（下の欄に重ねる）
     // 割り込み・休憩：動いている行を閉じて続きを残し（休憩の続きは作らない）、新しい行を ▶（Research Hub の dayplan.mjs の interrupt と同じ）
     if (ev.action === 'interrupt') {
       const kind = ev.kind === 'break' ? 'break' : 'interrupt';
@@ -52,7 +54,7 @@ export function overlay(rows, pending) {
         const used = spent(toMin(doing.start), toMin(ev.at)) || 0;
         Object.assign(doing, { status: 'done', end: ev.at, waiting: true });
         const add = [fresh];
-        if (doing.kind !== 'break') add.push({ ...doing, raw: null, est: doing.est ? Math.max(5, doing.est - used) : null, start: null, end: null, status: 'todo', waiting: true });
+        if (doing.kind !== 'break') add.push({ ...doing, raw: null, est: doing.est ? Math.max(5, doing.est - used) : null, start: null, end: null, memo: null, status: 'todo', waiting: true });
         list.splice(doing.i + 1, 0, ...add);
       } else {
         const k = list.findIndex((o) => o.status === 'todo');
@@ -65,7 +67,14 @@ export function overlay(rows, pending) {
     if (!r) continue;
     if (ev.action === 'start') {
       if (r.status === 'doing' && r.start === ev.at) continue;
-      for (const o of list) if (o !== r && o.status === 'doing') Object.assign(o, { status: 'done', end: ev.at, waiting: true });
+      // pause：動いていた行は止めて続きを下に残す（休憩の続きは作らない）
+      for (const o of [...list]) {
+        if (o === r || o.status !== 'doing') continue;
+        const used = spent(toMin(o.start), toMin(ev.at)) || 0;
+        Object.assign(o, { status: 'done', end: ev.at, waiting: true });
+        if (ev.pause && o.kind !== 'break') list.splice(list.indexOf(o) + 1, 0, { ...o, raw: null, est: o.est ? Math.max(5, o.est - used) : null, start: null, end: null, memo: null, status: 'todo', waiting: true });
+      }
+      renumber();
       Object.assign(r, { status: 'doing', start: ev.at, end: null, waiting: true });
     } else if (ev.action === 'stop') {
       if (r.status !== 'doing') continue;
@@ -73,9 +82,12 @@ export function overlay(rows, pending) {
       if (ev.mode === 'resume' || ev.mode === 'tomorrow') {
         const used = spent(toMin(r.start), toMin(ev.at)) || 0;
         const est = r.est ? Math.max(5, r.est - used) : null;
-        list.splice(r.i + 1, 0, { ...r, raw: null, est, start: null, end: null, status: ev.mode === 'tomorrow' ? 'later' : 'todo', waiting: true });
+        list.splice(r.i + 1, 0, { ...r, raw: null, est, start: null, end: null, memo: null, status: ev.mode === 'tomorrow' ? 'later' : 'todo', waiting: true });
         renumber();
       }
+    } else if (ev.action === 'memo') {
+      r.memo = (ev.memo || '').trim() || null;
+      r.waiting = true;
     } else if (ev.action === 'edit') {
       if ('start' in ev) r.start = ev.start || null;
       if ('end' in ev) r.end = ev.end || null;
@@ -94,7 +106,7 @@ export function createToday({ dbx, store, el, toast, $ }) {
     missing: false,
     loading: false,
     lastLoad: 0,
-    sheet: null, // 開いている下の窓：{ kind: 'stop' | 'time' | 'interrupt', row }
+    sheet: null, // 開いている下の窓：{ kind: 'stop' | 'time' | 'interrupt' | 'start' | 'memo' | 'reflect', row, doing? }
   };
   const save = () => {
     store.set('ep.today.snap', S.snap);
@@ -167,6 +179,16 @@ export function createToday({ dbx, store, el, toast, $ }) {
     flush();
   }
 
+  // 一日の振り返り。行は指さない
+  function tapReflect(text) {
+    const now = new Date();
+    const ev = { v: 1, id: newId(), date: S.snap.date, action: 'reflect', text, at: hm(now), tappedAt: now.toISOString() };
+    S.pending.push({ ev, sent: false });
+    save();
+    render();
+    flush();
+  }
+
   // 割り込み・休憩。どの行かは指さない（Mac が、その時に動いている行を止める）
   function tapInterrupt(kind, title = null, est) {
     const now = new Date();
@@ -179,6 +201,11 @@ export function createToday({ dbx, store, el, toast, $ }) {
   }
 
   // ---- 画面 ----
+  // Mac の振り返りに、まだ届いていない分を重ねる（Mac と同じく「時刻 📱 文」）
+  const reflectionNow = () => {
+    const mine = S.pending.filter((p) => p.ev.action === 'reflect').map((p) => `${p.ev.at} 📱 ${p.ev.text}（⇡ Mac へ）`);
+    return [S.snap?.reflection || '', ...mine].filter(Boolean).join('\n\n');
+  };
   const rowsNow = () => (S.snap?.rows ? overlay(S.snap.rows, S.pending.map((p) => p.ev)) : []);
   const isOld = () => S.snap && S.snap.date !== ymd();
 
@@ -232,7 +259,7 @@ export function createToday({ dbx, store, el, toast, $ }) {
               el('div', { class: 'small muted' }, '次'),
               el('div', { class: 'today-now-title' }, next.title),
               el('div', { class: 'small muted' }, next.est ? `見積 ${next.est}分` : ''),
-              el('button', { class: 'today-big play', onclick: () => tap('start', next) }, '▶ 始める'),
+              el('button', { class: 'today-big play', onclick: () => play(next) }, '▶ 始める'),
             )
           : S.snap.exists
             ? el('div', { class: 'today-now' }, el('div', { class: 'small muted' }, '今日の分は終わりました'))
@@ -259,18 +286,19 @@ export function createToday({ dbx, store, el, toast, $ }) {
             ),
             el(
               'div',
-              { class: 'today-name' },
+              { class: 'today-name', onclick: () => openMemo(r), title: 'メモを書く' },
               el('span', {}, kindMark(r) + r.title),
               r.routine ? el('span', { class: 'today-tag' }, 'ルーチン') : null,
               r.status === 'later' ? el('span', { class: 'today-tag' }, '明日へ') : null,
               r.status === 'cancelled' ? el('span', { class: 'today-tag' }, 'キャンセル') : null,
               r.waiting ? el('span', { class: 'today-tag wait' }, '⇡ Mac へ') : null,
+              r.memo ? el('div', { class: 'today-memo small muted' }, `💬 ${r.memo}`) : null,
             ),
             el('span', { class: 'today-est small muted' }, r.status === 'done' && r.start && r.end ? `${spent(toMin(r.start), toMin(r.end))}分` : r.est ? `${r.est}分` : ''),
             r.status === 'doing'
               ? el('button', { class: 'today-btn stop', onclick: () => openStop(r), 'aria-label': '終える' }, '■')
               : r.status === 'todo'
-                ? el('button', { class: 'today-btn play', onclick: () => tap('start', r), 'aria-label': '始める' }, '▶')
+                ? el('button', { class: 'today-btn play', onclick: () => play(r), 'aria-label': '始める' }, '▶')
                 : r.status === 'done'
                   ? el('span', { class: 'today-btn done' }, '✓')
                   : r.status === 'cancelled'
@@ -280,6 +308,16 @@ export function createToday({ dbx, store, el, toast, $ }) {
         ),
       ),
       rows.length === 0 && S.snap.exists ? el('p', { class: 'muted small' }, 'まだ何もありません。行は Mac で足します。') : null,
+      rows.length ? el('p', { class: 'muted small' }, '行の名前を押すと、その行にメモを書けます。') : null,
+      isOld()
+        ? null
+        : el(
+            'div',
+            { class: 'today-reflect' },
+            el('div', { class: 'today-reflect-head' }, '📝 今日の振り返り'),
+            reflectionNow() ? el('div', { class: 'today-reflect-text small' }, reflectionNow()) : el('div', { class: 'small muted' }, 'まだ書いていません。'),
+            el('button', { class: 'today-quick-btn', onclick: () => openReflect() }, '📝 振り返りを書く'),
+          ),
       S.failed.length
         ? el(
             'div',
@@ -323,6 +361,22 @@ export function createToday({ dbx, store, el, toast, $ }) {
     S.sheet = { kind: 'time', row };
     renderSheet();
   }
+  // ▶。ほかに動いている行があれば（休憩でなければ）、一時停止にするか済みにするかを聞く
+  function play(row) {
+    const doing = rowsNow().find((o) => o.status === 'doing' && o.i !== row.i);
+    if (!doing || doing.kind === 'break') return tap('start', row);
+    S.sheet = { kind: 'start', row, doing };
+    renderSheet();
+  }
+  function openMemo(row) {
+    if (isOld()) return;
+    S.sheet = { kind: 'memo', row };
+    renderSheet();
+  }
+  function openReflect() {
+    S.sheet = { kind: 'reflect', row: null };
+    renderSheet();
+  }
   function openInterrupt() {
     S.sheet = { kind: 'interrupt', row: null };
     renderSheet();
@@ -364,6 +418,55 @@ export function createToday({ dbx, store, el, toast, $ }) {
         choice('resume', '中断（続きを下に）', '続きの行をすぐ下に足す'),
         choice('tomorrow', '中断（続きは明日）', '続きの行を明日に回す'),
         preferToday ? el('p', { class: 'small muted' }, `同じタスクの行がまだ ${row.rest} つあります。`) : null,
+        el('button', { class: 'sheet-cancel', onclick: closeSheet }, 'やめる'),
+      );
+    } else if (kind === 'memo') {
+      const input = el('textarea', { rows: '3', placeholder: 'やったこと・気づいたこと' });
+      input.value = row.memo || '';
+      const go = () => {
+        const v = input.value.replace(/\s+/g, ' ').trim();
+        if (v === (row.memo || '')) return closeSheet();
+        closeSheet();
+        tap('memo', row, { memo: v });
+      };
+      fill(body,
+        el('h2', {}, `💬 ${row.title}`),
+        el('p', { class: 'small muted' }, 'この行のメモです（1行になります）。空にして入れると消えます。Mac の md の行に 💬 で残ります。'),
+        input,
+        el('button', { class: 'sheet-choice primary', onclick: go }, '入れる'),
+        el('button', { class: 'sheet-cancel', onclick: closeSheet }, 'やめる'),
+      );
+      if (!dlg.open) dlg.showModal();
+      setTimeout(() => input.focus(), 50);
+      return;
+    } else if (kind === 'reflect') {
+      const input = el('textarea', { rows: '6', placeholder: 'うまくいったこと・次に直すこと' });
+      const go = () => {
+        const v = input.value.trim();
+        if (!v) return toast('振り返りを書いてください', true);
+        closeSheet();
+        tapReflect(v);
+      };
+      fill(body,
+        el('h2', {}, '📝 今日の振り返り'),
+        el('p', { class: 'small muted' }, `今（${hm()}）の時刻を付けて、今日の振り返りの下に足します。前に書いた分は消えません。直すときは Mac で。`),
+        input,
+        el('button', { class: 'sheet-choice primary', onclick: go }, '入れる'),
+        el('button', { class: 'sheet-cancel', onclick: closeSheet }, 'やめる'),
+      );
+      if (!dlg.open) dlg.showModal();
+      setTimeout(() => input.focus(), 50);
+      return;
+    } else if (kind === 'start') {
+      const pick = (pause) => {
+        closeSheet();
+        tap('start', row, pause ? { pause: true } : {});
+      };
+      fill(body,
+        el('h2', {}, `▶ ${row.title}`),
+        el('p', { class: 'small muted' }, `「${S.sheet.doing.title}」が動いています。どうしますか？`),
+        el('button', { class: 'sheet-choice primary', onclick: () => pick(true) }, el('span', {}, '⏸ 今の行は一時停止'), el('span', { class: 'small muted' }, '続きの行をすぐ下に残す')),
+        el('button', { class: 'sheet-choice', onclick: () => pick(false) }, el('span', {}, '今の行は済み')),
         el('button', { class: 'sheet-cancel', onclick: closeSheet }, 'やめる'),
       );
     } else if (kind === 'interrupt') {
