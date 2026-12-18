@@ -108,6 +108,7 @@ export function createToday({ dbx, store, el, toast, $ }) {
     lastLoad: 0,
     sheet: null, // 開いている下の窓：{ kind: 'stop' | 'time' | 'interrupt' | 'start' | 'memo' | 'reflect', row, doing? }
   };
+  const DRAFT = 'ep.today.reflectDraft'; // 振り返りの書きかけ { date, text }
   const save = () => {
     store.set('ep.today.snap', S.snap);
     store.set('ep.today.pending', S.pending);
@@ -386,13 +387,18 @@ export function createToday({ dbx, store, el, toast, $ }) {
     renderSheet();
   }
 
+  // 開いている窓は、読み直し（60秒・15秒おき）で画面を描き直しても作り直さない。作り直すと書きかけが消える（0.3.6）
+  let shownSheet = null;
   function renderSheet() {
     const dlg = $('today-sheet');
     if (!dlg) return;
     if (!S.sheet) {
+      shownSheet = null;
       if (dlg.open) dlg.close();
       return;
     }
+    if (dlg.open && shownSheet === S.sheet) return;
+    shownSheet = S.sheet;
     const { kind, row } = S.sheet;
     const body = $('today-sheet-body');
     if (kind === 'stop') {
@@ -441,9 +447,14 @@ export function createToday({ dbx, store, el, toast, $ }) {
       return;
     } else if (kind === 'reflect') {
       const input = el('textarea', { rows: '6', placeholder: 'うまくいったこと・次に直すこと' });
+      // 書きかけは携帯の中に残す（アプリを閉じても、次に開くと続きから。入れたら消す）
+      const draft = store.get(DRAFT, null);
+      if (draft && draft.date === S.snap?.date) input.value = draft.text || '';
+      input.addEventListener('input', () => store.set(DRAFT, { date: S.snap?.date, text: input.value }));
       const go = () => {
         const v = input.value.trim();
         if (!v) return toast('振り返りを書いてください', true);
+        store.set(DRAFT, null);
         closeSheet();
         tapReflect(v);
       };
