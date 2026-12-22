@@ -1,6 +1,6 @@
 // 実験室で電波が弱くても開けるように、画面のファイルだけを手元に置く。
 // Dropbox への通信（別のサイト）には手を出さない。直したら VERSION を上げる
-const VERSION = 'experiphoto-0.3.6';
+const VERSION = 'experiphoto-0.3.7';
 const SHELL = ['./', 'index.html', 'app.js', 'dropbox.js', 'queue.js', 'exif.js', 'review.js', 'today.js', 'config.js', 'style.css', 'manifest.webmanifest?v=0.3.2', 'icons/icon-192.png?v=2', 'icons/icon-512.png?v=2'];
 
 self.addEventListener('install', (e) => {

@@ -235,6 +235,8 @@ function sampleToday() {
     { title: 'サンプルの準備', est: 30, status: 'todo', linked: true },
     { title: '電気泳動', est: 60, status: 'todo', linked: true },
     { title: '結果をまとめる', est: 40, status: 'todo' },
+    // 時刻を固定した行（お試しでは、開いた時刻の少し先）
+    { title: '教室会議', est: 60, status: 'todo', fixed: `${String(new Date(d.getTime() + 3 * 60000).getHours()).padStart(2, '0')}:${String(new Date(d.getTime() + 3 * 60000).getMinutes()).padStart(2, '0')}` },
   ].map((r, i) => ({ i, raw: `- [${r.status === 'done' ? 'x' : ' '}] ${r.title}`, start: null, end: null, endGuess: false, routine: null, linked: false, rest: 0, ...r }));
   return { v: 1, date, exists: true, rows, results: [], updatedAt: d.toISOString() };
 }

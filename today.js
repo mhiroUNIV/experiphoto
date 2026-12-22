@@ -4,7 +4,9 @@
 //     押した記録/<名前>.json  … この携帯が置く。1回押すごとに1つ。{ v, id, date, i, raw, title, action, mode?, at, start?, end?, tappedAt }
 //       action：start（▶）・stop（■）・edit（時刻を直す）・interrupt（⚡ 割り込み・☕ 休憩。kind・title・est。i・raw は無し）
 //       reflect（一日の振り返り。text。Mac が md の「## 振り返り」に「時刻 📱 文」で足す）・memo（行のメモ。memo、空で消す）
-//       ⏸ 一時停止は stop の mode: resume（続きの行をすぐ下に）。動いている行があるときの ▶ は、一時停止なら start に pause: true
+//       ⏸ 一時停止は stop の mode: resume（続きの行をすぐ下に）。動いている行があるときの ▶ は、一時停止なら start に pause: true（続きは始めた行の下）
+//       fixed（🕘 時刻を固定した行、会議など）は Mac で決める。携帯は札を出し、時刻の5分前から知らせ、▶ は聞かずに pause: true
+//       続きの行の名前には ②③… が付く（Mac の dayplan.mjs の nextTitle と同じ）
 // 記録には携帯で押した時刻を入れるので、Mac に届くのが遅れても（電波が無い、Mac が閉じている）時刻はずれない。
 // Mac が読んで md に書くまでは、押したものをこの携帯の中で一覧に重ねて見せる。
 import { OfflineError, AuthError } from './dropbox.js';
@@ -22,6 +24,17 @@ const fill = (node, ...kids) => node.replaceChildren(...kids.flat().filter((k) =
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
 const stamp = (d) => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
 
+// 続きの行の名前：「論文の修正」→「論文の修正 ②」→「③」（Research Hub の dayplan.mjs と同じ）
+const CIRCLED = [...'①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳㉑㉒㉓㉔㉕㉖㉗㉘㉙㉚㉛㉜㉝㉞㉟'];
+const SUFFIX_RE = /\s+([①-⑳㉑-㉟])$/u;
+export const baseTitle = (t) => String(t || '').replace(SUFFIX_RE, '').trim();
+export function nextTitle(t) {
+  const m = SUFFIX_RE.exec(String(t || '').trim());
+  const n = Math.min(CIRCLED.length, m ? CIRCLED.indexOf(m[1]) + 2 : 2);
+  return `${baseTitle(t) || t} ${CIRCLED[n - 1]}`;
+}
+const cont = (o, used) => ({ ...o, raw: null, title: nextTitle(o.title), est: o.est ? Math.max(5, o.est - (used || 0)) : null, start: null, end: null, memo: null, fixed: null, status: 'todo', waiting: true });
+
 // 記録が指す行を探す（Research Hub の server/daypocket.mjs と同じ決まり）
 export function findRow(rows, ev) {
   if (ev.raw && rows[ev.i] && rows[ev.i].raw === ev.raw) return rows[ev.i];
@@ -30,7 +43,8 @@ export function findRow(rows, ev) {
     if (same.length === 1) return same[0];
   }
   const fits = (r) => (ev.action === 'start' ? r.status === 'todo' || (r.status !== 'later' && r.start === ev.at) : ev.action === 'stop' ? r.status === 'doing' || (r.status === 'done' && r.end === ev.at) : true);
-  const cands = rows.filter((r) => r.title === ev.title && fits(r));
+  let cands = rows.filter((r) => r.title === ev.title && fits(r));
+  if (!cands.length) cands = rows.filter((r) => baseTitle(r.title) === baseTitle(ev.title) && fits(r));
   if (!cands.length) return null;
   return cands.sort((a, b) => Math.abs(a.i - ev.i) - Math.abs(b.i - ev.i))[0];
 }
@@ -54,7 +68,7 @@ export function overlay(rows, pending) {
         const used = spent(toMin(doing.start), toMin(ev.at)) || 0;
         Object.assign(doing, { status: 'done', end: ev.at, waiting: true });
         const add = [fresh];
-        if (doing.kind !== 'break') add.push({ ...doing, raw: null, est: doing.est ? Math.max(5, doing.est - used) : null, start: null, end: null, memo: null, status: 'todo', waiting: true });
+        if (doing.kind !== 'break') add.push(cont(doing, used));
         list.splice(doing.i + 1, 0, ...add);
       } else {
         const k = list.findIndex((o) => o.status === 'todo');
@@ -67,13 +81,15 @@ export function overlay(rows, pending) {
     if (!r) continue;
     if (ev.action === 'start') {
       if (r.status === 'doing' && r.start === ev.at) continue;
-      // pause：動いていた行は止めて続きを下に残す（休憩の続きは作らない）
-      for (const o of [...list]) {
+      // pause：動いていた行は止めて、続きを始めた行のすぐ下に残す（休憩の続きは作らない）。時刻を固定した行はいつも pause
+      const adds = [];
+      for (const o of list) {
         if (o === r || o.status !== 'doing') continue;
         const used = spent(toMin(o.start), toMin(ev.at)) || 0;
         Object.assign(o, { status: 'done', end: ev.at, waiting: true });
-        if (ev.pause && o.kind !== 'break') list.splice(list.indexOf(o) + 1, 0, { ...o, raw: null, est: o.est ? Math.max(5, o.est - used) : null, start: null, end: null, memo: null, status: 'todo', waiting: true });
+        if ((ev.pause || r.fixed) && o.kind !== 'break') adds.push(cont(o, used));
       }
+      list.splice(list.indexOf(r) + 1, 0, ...adds);
       renumber();
       Object.assign(r, { status: 'doing', start: ev.at, end: null, waiting: true });
     } else if (ev.action === 'stop') {
@@ -82,7 +98,7 @@ export function overlay(rows, pending) {
       if (ev.mode === 'resume' || ev.mode === 'tomorrow') {
         const used = spent(toMin(r.start), toMin(ev.at)) || 0;
         const est = r.est ? Math.max(5, r.est - used) : null;
-        list.splice(r.i + 1, 0, { ...r, raw: null, est, start: null, end: null, memo: null, status: ev.mode === 'tomorrow' ? 'later' : 'todo', waiting: true });
+        list.splice(r.i + 1, 0, { ...cont(r, used), est, status: ev.mode === 'tomorrow' ? 'later' : 'todo' });
         renumber();
       }
     } else if (ev.action === 'memo') {
@@ -240,6 +256,9 @@ export function createToday({ dbx, store, el, toast, $ }) {
           doing?.kind !== 'break' ? el('button', { class: 'today-quick-btn', onclick: () => tapInterrupt('break') }, '☕ 休憩') : null,
         );
 
+    // 時刻を固定した行（会議など）：5分前から知らせる
+    const due = isOld() ? null : rows.find((r) => r.status === 'todo' && r.fixed && nowMin() >= toMin(r.fixed) - 5);
+    const dueLeft = due ? toMin(due.fixed) - nowMin() : 0;
     fill(box,
       isOld() ? el('p', { class: 'today-warn small' }, `これは ${S.snap.date} の順番です。Mac で今日の順番を作ると、ここに出ます。`) : null,
       !S.snap.exists ? el('p', { class: 'muted small' }, 'この日の順番は、まだ Mac で作られていません。') : null,
@@ -258,13 +277,22 @@ export function createToday({ dbx, store, el, toast, $ }) {
               'div',
               { class: 'today-now' },
               el('div', { class: 'small muted' }, '次'),
-              el('div', { class: 'today-now-title' }, next.title),
+              el('div', { class: 'today-now-title' }, next.title + (next.fixed ? `（🕘 ${next.fixed}）` : '')),
               el('div', { class: 'small muted' }, next.est ? `見積 ${next.est}分` : ''),
               el('button', { class: 'today-big play', onclick: () => play(next) }, '▶ 始める'),
             )
           : S.snap.exists
             ? el('div', { class: 'today-now' }, el('div', { class: 'small muted' }, '今日の分は終わりました'))
             : null,
+      due && due !== next
+        ? el(
+            'div',
+            { class: 'today-now fixed' },
+            el('div', { class: 'small muted' }, `🕘 ${due.fixed}${dueLeft > 0 ? ` まであと${dueLeft}分` : dueLeft === 0 ? ' の時刻です' : ` を${-dueLeft}分過ぎました`}`),
+            el('div', { class: 'today-now-title' }, due.title),
+            el('button', { class: 'today-big play', onclick: () => play(due) }, '▶ 始める'),
+          )
+        : null,
       quick,
       el(
         'div',
@@ -289,6 +317,7 @@ export function createToday({ dbx, store, el, toast, $ }) {
               'div',
               { class: 'today-name', onclick: () => openMemo(r), title: 'メモを書く' },
               el('span', {}, kindMark(r) + r.title),
+              r.fixed ? el('span', { class: 'today-tag', title: 'この時刻に始める（Mac で固定）' }, `🕘 ${r.fixed}`) : null,
               r.routine ? el('span', { class: 'today-tag' }, 'ルーチン') : null,
               r.status === 'later' ? el('span', { class: 'today-tag' }, '明日へ') : null,
               r.status === 'cancelled' ? el('span', { class: 'today-tag' }, 'キャンセル') : null,
@@ -365,6 +394,8 @@ export function createToday({ dbx, store, el, toast, $ }) {
   // ▶。ほかに動いている行があれば（休憩でなければ）、一時停止にするか済みにするかを聞く
   function play(row) {
     const doing = rowsNow().find((o) => o.status === 'doing' && o.i !== row.i);
+    // 時刻を固定した行は聞かずに一時停止（続きはこの行の下に）
+    if (row.fixed) return tap('start', row, doing && doing.kind !== 'break' ? { pause: true } : {});
     if (!doing || doing.kind === 'break') return tap('start', row);
     S.sheet = { kind: 'start', row, doing };
     renderSheet();
