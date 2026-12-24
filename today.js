@@ -7,6 +7,8 @@
 //       ⏸ 一時停止は stop の mode: resume（続きの行をすぐ下に）。動いている行があるときの ▶ は、一時停止なら start に pause: true（続きは始めた行の下）
 //       fixed（🕘 時刻を固定した行、会議など）は Mac で決める。携帯は札を出し、時刻の5分前から知らせ、▶ は聞かずに pause: true
 //       続きの行の名前には ②③… が付く（Mac の dayplan.mjs の nextTitle と同じ）
+//       task（＋ タスク。text・projectId・scheduled・due・taskId（🆔 を携帯で決める。2台の Mac で読んでも1つにするため）・today・est。i・raw は無し）
+//       プロジェクトの一覧は 今日の順番.json の projects（{ id, name, pillar, color }）
 // 記録には携帯で押した時刻を入れるので、Mac に届くのが遅れても（電波が無い、Mac が閉じている）時刻はずれない。
 // Mac が読んで md に書くまでは、押したものをこの携帯の中で一覧に重ねて見せる。
 import { OfflineError, AuthError } from './dropbox.js';
@@ -22,6 +24,13 @@ const nowMin = () => toMin(hm());
 // null や false は出さない（el() の子と同じ扱い）
 const fill = (node, ...kids) => node.replaceChildren(...kids.flat().filter((k) => k != null && k !== false));
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+// タスクの 🆔（Research Hub と同じ [a-z0-9]{6}）
+const newTaskId = () => {
+  const abc = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const buf = new Uint8Array(6);
+  crypto.getRandomValues(buf);
+  return [...buf].map((b) => abc[b % abc.length]).join('');
+};
 const stamp = (d) => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
 
 // 続きの行の名前：「論文の修正」→「論文の修正 ②」→「③」（Research Hub の dayplan.mjs と同じ）
@@ -57,6 +66,13 @@ export function overlay(rows, pending) {
   renumber();
   for (const ev of pending) {
     if (ev.action === 'reflect') continue; // 振り返りは行ではない（下の欄に重ねる）
+    // 携帯で足したタスク：「今日の順番にも入れる」なら、終わりにまだの行として見せる
+    if (ev.action === 'task') {
+      if (!ev.today || ev.date !== ymd()) continue;
+      if (list.some((o) => o.title === ev.text && o.linked)) continue;
+      list.push({ i: list.length, raw: null, title: ev.text, est: ev.est || null, start: null, end: null, status: 'todo', kind: null, routine: null, linked: true, rest: 0, waiting: true });
+      continue;
+    }
     // 割り込み・休憩：動いている行を閉じて続きを残し（休憩の続きは作らない）、新しい行を ▶（Research Hub の dayplan.mjs の interrupt と同じ）
     if (ev.action === 'interrupt') {
       const kind = ev.kind === 'break' ? 'break' : 'interrupt';
@@ -122,9 +138,10 @@ export function createToday({ dbx, store, el, toast, $ }) {
     missing: false,
     loading: false,
     lastLoad: 0,
-    sheet: null, // 開いている下の窓：{ kind: 'stop' | 'time' | 'interrupt' | 'start' | 'memo' | 'reflect', row, doing? }
+    sheet: null, // 開いている下の窓：{ kind: 'stop' | 'time' | 'interrupt' | 'start' | 'memo' | 'reflect' | 'task', row, doing? }
   };
   const DRAFT = 'ep.today.reflectDraft'; // 振り返りの書きかけ { date, text }
+  const TASK_PROJECT = 'ep.today.taskProject'; // 前にタスクを足したプロジェクト（次も同じものを選んでおく）
   const save = () => {
     store.set('ep.today.snap', S.snap);
     store.set('ep.today.pending', S.pending);
@@ -146,7 +163,7 @@ export function createToday({ dbx, store, el, toast, $ }) {
         const done = S.pending.filter((p) => p.sent && results.has(p.ev.id));
         for (const p of done) {
           const r = results.get(p.ev.id);
-          if (!r.ok) S.failed.unshift({ id: p.ev.id, title: p.ev.title, error: r.error });
+          if (!r.ok) S.failed.unshift({ id: p.ev.id, title: p.ev.title || p.ev.text, error: r.error });
         }
         if (done.some((p) => !results.get(p.ev.id).ok)) toast('Mac で入れられなかったものがあります', true);
         S.pending = S.pending.filter((p) => !done.includes(p));
@@ -206,6 +223,17 @@ export function createToday({ dbx, store, el, toast, $ }) {
     flush();
   }
 
+  // タスクを足す。日付は携帯の今日（Mac は、今日の順番に入れるのをその日のときだけにする）
+  function tapTask(fields) {
+    const now = new Date();
+    const ev = { v: 1, id: newId(), date: ymd(now), action: 'task', taskId: newTaskId(), ...fields, at: hm(now), tappedAt: now.toISOString() };
+    S.pending.push({ ev, sent: false });
+    save();
+    render();
+    flush();
+    toast(fields.today ? 'タスクを足しました（今日の順番にも入ります）' : 'タスクを足しました。Mac の Research Hub が開いているときに入ります');
+  }
+
   // 割り込み・休憩。どの行かは指さない（Mac が、その時に動いている行を止める）
   function tapInterrupt(kind, title = null, est) {
     const now = new Date();
@@ -246,15 +274,18 @@ export function createToday({ dbx, store, el, toast, $ }) {
     const updated = S.snap.updatedAt ? new Date(S.snap.updatedAt) : null;
     const kindMark = (r) => (r.kind === 'break' ? '☕ ' : r.kind === 'interrupt' ? '⚡ ' : '');
     // ⏸ 一時停止・⚡ 割り込み・☕ 休憩（昨日の一覧のままのときは出さない）
-    const quick = isOld()
-      ? null
-      : el(
-          'div',
-          { class: 'today-quick' },
-          doing && doing.kind !== 'break' ? el('button', { class: 'today-quick-btn', onclick: () => tap('stop', doing, { mode: 'resume' }) }, '⏸ 一時停止') : null,
-          el('button', { class: 'today-quick-btn', onclick: () => openInterrupt() }, '⚡ 割り込み'),
-          doing?.kind !== 'break' ? el('button', { class: 'today-quick-btn', onclick: () => tapInterrupt('break') }, '☕ 休憩') : null,
-        );
+    // ＋ タスクは昨日の一覧のままでも出す（タスクは日に結びつかない）
+    const quick = el(
+      'div',
+      { class: 'today-quick' },
+      !isOld() && doing && doing.kind !== 'break' ? el('button', { class: 'today-quick-btn', onclick: () => tap('stop', doing, { mode: 'resume' }) }, '⏸ 一時停止') : null,
+      !isOld() ? el('button', { class: 'today-quick-btn', onclick: () => openInterrupt() }, '⚡ 割り込み') : null,
+      !isOld() && doing?.kind !== 'break' ? el('button', { class: 'today-quick-btn', onclick: () => tapInterrupt('break') }, '☕ 休憩') : null,
+      el('button', { class: 'today-quick-btn task', onclick: () => openTask() }, '＋ タスク'),
+    );
+    // 足したタスクのうち、まだ Mac に入っていないもの（今日の順番に入れたものは行に出る）
+    const projName = (id) => (S.snap.projects || []).find((p) => p.id === id)?.name || id || '事務';
+    const newTasks = S.pending.filter((p) => p.ev.action === 'task' && !(p.ev.today && p.ev.date === ymd()));
 
     // 時刻を固定した行（会議など）：5分前から知らせる
     const due = isOld() ? null : rows.find((r) => r.status === 'todo' && r.fixed && nowMin() >= toMin(r.fixed) - 5);
@@ -294,6 +325,13 @@ export function createToday({ dbx, store, el, toast, $ }) {
           )
         : null,
       quick,
+      newTasks.length
+        ? el(
+            'div',
+            { class: 'today-newtasks small' },
+            ...newTasks.map((p) => el('div', {}, `＋ ${p.ev.text}`, el('span', { class: 'muted' }, `（${projName(p.ev.projectId)}${p.ev.scheduled ? `・⏳${p.ev.scheduled.slice(5)}` : ''}）`), el('span', { class: 'today-tag wait' }, '⇡ Mac へ'))),
+          )
+        : null,
       el(
         'div',
         { class: 'today-sum small' },
@@ -337,7 +375,7 @@ export function createToday({ dbx, store, el, toast, $ }) {
           ),
         ),
       ),
-      rows.length === 0 && S.snap.exists ? el('p', { class: 'muted small' }, 'まだ何もありません。行は Mac で足します。') : null,
+      rows.length === 0 && S.snap.exists ? el('p', { class: 'muted small' }, 'まだ何もありません。「＋ タスク」で「今日の順番にも入れる」を選ぶと、ここに入ります。') : null,
       rows.length ? el('p', { class: 'muted small' }, '行の名前を押すと、その行にメモを書けます。') : null,
       isOld()
         ? null
@@ -373,7 +411,7 @@ export function createToday({ dbx, store, el, toast, $ }) {
         { class: 'muted small' },
         waiting ? `Mac に届くのを待っているもの ${waiting} 件（${S.pending.filter((p) => !p.sent).length ? '送っています' : '届いたら Mac が入れます'}）。` : '',
         updated ? ` Mac が最後に書いた時刻 ${updated.getMonth() + 1}/${updated.getDate()} ${hm(updated)}。` : '',
-        ' 行を足す・並べ替えるのは Mac で。',
+        ' 並べ替えるのは Mac で。',
       ),
     );
     renderSheet();
@@ -407,6 +445,10 @@ export function createToday({ dbx, store, el, toast, $ }) {
   }
   function openReflect() {
     S.sheet = { kind: 'reflect', row: null };
+    renderSheet();
+  }
+  function openTask() {
+    S.sheet = { kind: 'task', row: null };
     renderSheet();
   }
   function openInterrupt() {
@@ -511,6 +553,47 @@ export function createToday({ dbx, store, el, toast, $ }) {
         el('button', { class: 'sheet-choice', onclick: () => pick(false) }, el('span', {}, '今の行は済み')),
         el('button', { class: 'sheet-cancel', onclick: closeSheet }, 'やめる'),
       );
+    } else if (kind === 'task') {
+      const projects = S.snap?.projects || [];
+      const text = el('input', { type: 'text', placeholder: 'やること', enterkeyhint: 'done' });
+      const proj = el('select', {}, ...(projects.length ? projects : [{ id: '', name: '事務' }]).map((p) => el('option', { value: p.id }, p.name)));
+      const last = store.get(TASK_PROJECT, null);
+      if (last && projects.some((p) => p.id === last)) proj.value = last;
+      const sched = el('input', { type: 'date' });
+      const due = el('input', { type: 'date' });
+      const dayBtn = (input, label, d) => el('button', { type: 'button', class: 'small', onclick: () => (input.value = d) }, label);
+      const tomorrow = ymd(new Date(Date.now() + 86_400_000));
+      const today = el('input', { type: 'checkbox' });
+      const est = el('input', { type: 'number', min: '1', inputmode: 'numeric', placeholder: '分' });
+      const estRow = el('label', { class: 'sheet-field wide' }, el('span', {}, '見積'), est);
+      estRow.hidden = true;
+      today.addEventListener('change', () => (estRow.hidden = !today.checked));
+      const go = () => {
+        const t = text.value.replace(/\s+/g, ' ').trim();
+        if (!t) return toast('タスクの内容を入れてください', true);
+        if (due.value && sched.value && due.value < sched.value) return toast('期限が予定日より前です', true);
+        store.set(TASK_PROJECT, proj.value || null);
+        closeSheet();
+        const fields = { text: t, projectId: proj.value || null, scheduled: sched.value || null, due: due.value || null };
+        if (today.checked) Object.assign(fields, { today: true, est: Number(est.value) || null });
+        tapTask(fields);
+      };
+      fill(body,
+        el('h2', {}, '＋ タスク'),
+        el('p', { class: 'small muted' }, 'Research Hub のタスクに足します。入る場所は Mac の「＋タスク」と同じ（そのプロジェクトの Hub、事務は Tasksまとめ）。Issue・実験ノートへは Mac で移します。'),
+        el('label', { class: 'sheet-field wide' }, el('span', {}, '内容'), text),
+        el('label', { class: 'sheet-field wide' }, el('span', {}, 'プロジェクト'), proj),
+        projects.length ? null : el('p', { class: 'small muted' }, 'Mac の Research Hub を新しい版にすると、プロジェクトを選べます（今は事務に入ります）。'),
+        el('div', { class: 'sheet-field wide' }, el('span', {}, '予定日'), sched, dayBtn(sched, '今日', ymd()), dayBtn(sched, '明日', tomorrow)),
+        el('div', { class: 'sheet-field wide' }, el('span', {}, '期限'), due, dayBtn(due, '×', '')),
+        el('label', { class: 'sheet-check' }, today, el('span', {}, '今日の順番にも入れる')),
+        estRow,
+        el('button', { class: 'sheet-choice primary', onclick: go }, '足す'),
+        el('button', { class: 'sheet-cancel', onclick: closeSheet }, 'やめる'),
+      );
+      if (!dlg.open) dlg.showModal();
+      setTimeout(() => text.focus(), 50);
+      return;
     } else if (kind === 'interrupt') {
       const title = el('input', { type: 'text', placeholder: '電話・来客・急ぎのメールなど', enterkeyhint: 'go' });
       const est = el('input', { type: 'number', min: '1', inputmode: 'numeric', placeholder: '分' });

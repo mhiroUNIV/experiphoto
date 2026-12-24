@@ -238,5 +238,10 @@ function sampleToday() {
     // 時刻を固定した行（お試しでは、開いた時刻の少し先）
     { title: '教室会議', est: 60, status: 'todo', fixed: `${String(new Date(d.getTime() + 3 * 60000).getHours()).padStart(2, '0')}:${String(new Date(d.getTime() + 3 * 60000).getMinutes()).padStart(2, '0')}` },
   ].map((r, i) => ({ i, raw: `- [${r.status === 'done' ? 'x' : ' '}] ${r.title}`, start: null, end: null, endGuess: false, routine: null, linked: false, rest: 0, ...r }));
-  return { v: 1, date, exists: true, rows, results: [], updatedAt: d.toISOString() };
+  const projects = [
+    { id: '事務', name: '事務', pillar: 'admin', color: '#888780' },
+    { id: 'サンプル実験A', name: 'サンプル実験A', pillar: 'experiment', color: '#1D9E75' },
+    { id: 'サンプル実験B', name: 'サンプル実験B', pillar: 'experiment', color: '#378ADD' },
+  ];
+  return { v: 1, date, exists: true, rows, projects, results: [], updatedAt: d.toISOString() };
 }

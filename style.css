@@ -762,3 +762,49 @@ dialog hr {
   background: var(--bg, transparent);
   color: inherit;
 }
+/* ＋ タスク（0.3.8） */
+.today-quick-btn.task {
+  border-color: var(--accent);
+}
+.sheet-field select {
+  flex: 1;
+  min-width: 0;
+  padding: 8px;
+  font-size: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+}
+.sheet-field.wide input[type='date'] {
+  min-width: 0;
+  font-size: 16px;
+}
+.sheet-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.sheet-check input {
+  width: 20px;
+  height: 20px;
+}
+.today-newtasks {
+  margin: 0 0 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sheet-field.wide > span:first-child {
+  width: 6.5em;
+  flex: none;
+  white-space: nowrap;
+}
+.sheet-field.wide input {
+  min-width: 0;
+}
+.sheet-field.wide button {
+  flex: none;
+  padding: 6px 8px;
+}
