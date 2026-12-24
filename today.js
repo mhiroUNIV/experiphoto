@@ -7,6 +7,7 @@
 //       ⏸ 一時停止は stop の mode: resume（続きの行をすぐ下に）。動いている行があるときの ▶ は、一時停止なら start に pause: true（続きは始めた行の下）
 //       fixed（🕘 時刻を固定した行、会議など）は Mac で決める。携帯は札を出し、時刻の5分前から知らせ、▶ は聞かずに pause: true
 //       続きの行の名前には ②③… が付く（Mac の dayplan.mjs の nextTitle と同じ）
+//       undo（■ の取り消し。end は取り消す行の終えた時刻。済んだ行の ✓ を押す。Mac が途中に戻し、元のタスクも戻す）
 //       task（＋ タスク。text・projectId・scheduled・due・taskId（🆔 を携帯で決める。2台の Mac で読んでも1つにするため）・today・est。i・raw は無し）
 //       プロジェクトの一覧は 今日の順番.json の projects（{ id, name, pillar, color }）
 // 記録には携帯で押した時刻を入れるので、Mac に届くのが遅れても（電波が無い、Mac が閉じている）時刻はずれない。
@@ -117,6 +118,14 @@ export function overlay(rows, pending) {
         list.splice(r.i + 1, 0, { ...cont(r, used), est, status: ev.mode === 'tomorrow' ? 'later' : 'todo' });
         renumber();
       }
+    } else if (ev.action === 'undo') {
+      // ■ の取り消し（Research Hub の dayplan.mjs の undo と同じ）：途中に戻す（ほかが動いていれば「まだ」）。すぐ下の未着手の続き（②）は消す
+      if (r.status !== 'done' || (ev.end && r.end !== ev.end)) continue;
+      const next = list[r.i + 1];
+      if (next && (next.status === 'todo' || next.status === 'later') && !next.start && next.title === nextTitle(r.title)) list.splice(r.i + 1, 1);
+      const busy = list.some((o) => o !== r && o.status === 'doing');
+      Object.assign(r, busy ? { status: 'todo', start: null, end: null, endGuess: false, waiting: true } : { status: 'doing', end: null, endGuess: false, waiting: true });
+      renumber();
     } else if (ev.action === 'memo') {
       r.memo = (ev.memo || '').trim() || null;
       r.waiting = true;
@@ -368,7 +377,7 @@ export function createToday({ dbx, store, el, toast, $ }) {
               : r.status === 'todo'
                 ? el('button', { class: 'today-btn play', onclick: () => play(r), 'aria-label': '始める' }, '▶')
                 : r.status === 'done'
-                  ? el('span', { class: 'today-btn done' }, '✓')
+                  ? el('button', { class: 'today-btn done', title: '押すと終了を取り消します', 'aria-label': '終了を取り消す', onclick: () => undoStop(r) }, '✓')
                   : r.status === 'cancelled'
                     ? el('span', { class: 'today-btn done', title: '元のタスクをキャンセル・削除しました' }, '✕')
                     : el('span', { class: 'today-btn' }),
@@ -421,6 +430,12 @@ export function createToday({ dbx, store, el, toast, $ }) {
   const label = (m) => (m >= 60 ? `${Math.floor(m / 60)}時間${m % 60 ? `${m % 60}分` : ''}` : `${m || 0}分`);
 
   // ---- 下の窓：■ の選び方、時刻を直す ----
+  // ■ の取り消し（間違えて終えたとき）。済んだ行の ✓ から
+  function undoStop(row) {
+    if (isOld() || !row.start) return;
+    if (!confirm(`「${row.title}」の終了を取り消して、途中に戻しますか？\n元のタスクが完了になっていれば進行中に戻し、中断でできた続きの行は消します。`)) return;
+    tap('undo', row, { end: row.end || null });
+  }
   function openStop(row) {
     S.sheet = { kind: 'stop', row };
     renderSheet();
